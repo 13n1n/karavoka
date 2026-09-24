@@ -1,0 +1,25 @@
+{% extends "base.html" %}
+{% block title %}karavoka — tracks{% endblock %}
+{% block content %}
+<section class="add">
+  <form id="add-form">
+    <input id="add-url" type="url" placeholder="https://www.youtube.com/watch?v=…" required>
+    <button type="submit">Add track</button>
+  </form>
+  <p id="add-error" class="error-text"></p>
+</section>
+<section class="list">
+  <table>
+    <thead>
+      <tr><th>Track</th><th>Status</th><th>Progress</th><th>Error</th><th></th><th></th></tr>
+    </thead>
+    <tbody id="tracks-body"></tbody>
+  </table>
+</section>
+{% endblock %}
+{% block scripts %}
+<script type="module">
+  import { initIndex } from "/static/js/index.js";
+  initIndex();
+</script>
+{% endblock %}

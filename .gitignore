@@ -1,0 +1,20 @@
+# Python
+__pycache__/
+*.pyc
+.venv/
+.pytest_cache/
+.ruff_cache/
+
+# Node
+node_modules/
+src/karavoka/static/js/
+
+# App data (tracks, cookies, tools state)
+data/
+config.yaml
+
+# Media / fixtures
+*.mp4
+*.opus
+*.m4a
+!tests/fixtures/**/*.m4a

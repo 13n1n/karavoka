@@ -1,0 +1,44 @@
+[project]
+name = "karavoka"
+version = "0.1.0"
+description = "Add your description here"
+readme = "README.md"
+authors = [
+    { name = "Yuri Vesnin", email = "uvesnin@gmail.com" }
+]
+requires-python = ">=3.14"
+dependencies = [
+    "flask>=3.1.3",
+    "pyyaml>=6.0.3",
+    "requests>=2.34.2",
+    "waitress>=3.0.2",
+    "yt-dlp>=2026.8.19",
+]
+
+[project.scripts]
+karavoka = "karavoka:main"
+
+[project.optional-dependencies]
+browser = [
+    "playwright>=1.63.0",
+]
+
+[build-system]
+requires = ["uv_build>=0.12.5,<0.13.0"]
+build-backend = "uv_build"
+
+[dependency-groups]
+dev = ["pytest", "responses", "ruff"]
+
+[tool.ruff]
+line-length = 120
+target-version = "py314"
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "UP", "B", "SIM", "RUF", "S"]
+
+[tool.ruff.lint.per-file-ignores]
+"src/karavoka/pipeline.py" = ["BLE001"]
+"src/karavoka/config.py" = ["S105", "S104"]
+"src/karavoka/{ffmpeg,ytdlp,browser}.py" = ["S603", "S607"]
+"tests/*" = ["S", "BLE001", "E402"]

@@ -1,0 +1,65 @@
+# karavoka configuration — copy to config.yaml and adjust.
+# Every value can be overridden with KARAVOKA_* env vars (dots -> underscores):
+#   server.host -> KARAVOKA_SERVER__HOST, etc.
+
+server:
+  host: 0.0.0.0
+  port: 8979
+  # waitress (container/prod) or flask dev server
+  backend: waitress            # waitress | flask
+  # debug | info | warning | error
+  log_level: info
+  # Optional log file in addition to stderr (created if missing)
+  log_file: null               # e.g. data/karavoka.log
+
+data_dir: data                 # track YAMLs + media live under <data_dir>/tracks/<id>/
+
+services:
+  whisperx_url: http://192.168.0.126:8001
+  demucs_url: http://192.168.0.126:8002
+
+youtube:
+  format: "bv*[ext=mp4][height<=720]+ba[ext=m4a]/b[ext=mp4]/b"
+  # Optional user-supplied cookie file (Netscape format), tried before harvesting
+  cookies_file: null           # e.g. data/cookies/cookies.txt
+  # yt-dlp self-update check cooldown (hours); forced re-check on download failure
+  update_cooldown_hours: 24
+  # Allow `pip install -U yt-dlp` into the active venv when the binary is not
+  # the standalone (auto-updatable) build. The standalone binary in
+  # <data_dir>/bin/yt-dlp is always preferred and updated via `yt-dlp -U`.
+  allow_pip_update: true
+
+  # Cookie-challenge fallback (activated when yt-dlp fails with a bot check):
+  #   1. harvest cookies with a headless (stealth) Chromium via Playwright
+  #   2. retry; if it still fails, retry once with a headful browser under Xvfb
+  browser_fallback:
+    enabled: true
+    harvest_cooldown_seconds: 300
+    page_settle_seconds: 4
+
+# Reserved for when the WhisperX endpoint grows diarization support.
+diarization:
+  hf_token_env: KARAVOKA_HF_TOKEN   # or put the token into secrets env file
+
+transcription:
+  language: auto                # ISO code or "auto"
+  beam_size: 5
+
+defaults:
+  # karaoke.yaml values seeded for each new track (editable per track later)
+  styling:
+    font_family: "Arial, Helvetica, sans-serif"
+    font_scale: 0.075           # font size as a fraction of video height
+    alpha: 0.9                  # caption transparency (1.0 = opaque)
+    position: bottom
+    bottom_margin: 0.07         # gap from bottom as a fraction of video height
+    max_rows: 2                 # long lines wrap; continuation goes UNDER
+    gap_threshold: 5.0          # gap > this -> show countdown instead of text
+    resume_threshold: 3.0       # countdown hides when <= this much is left
+    countdown_template: "Next lyrics in {seconds}s"
+  speakers:
+    SPEAKER_00:
+      name: Vocal
+      base_color: "#f2f2f2"     # unsung words
+      active_color: "#ffd54f"   # sung words (animated sweep within a word)
+      outline_color: "#000000"
