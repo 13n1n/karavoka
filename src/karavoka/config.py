@@ -20,6 +20,11 @@ class ServerConfig:
 
 
 @dataclass
+class PipelineConfig:
+    workers: int = 1  # parallel pipeline workers; 1 = strict FIFO queue
+
+
+@dataclass
 class ServicesConfig:
     whisperx_url: str = "http://192.168.0.126:8001"
     demucs_url: str = "http://192.168.0.126:8002"
@@ -102,6 +107,7 @@ class DefaultsConfig:
 @dataclass
 class Config:
     server: ServerConfig = field(default_factory=ServerConfig)
+    pipeline: PipelineConfig = field(default_factory=PipelineConfig)
     services: ServicesConfig = field(default_factory=ServicesConfig)
     youtube: YouTubeConfig = field(default_factory=YouTubeConfig)
     diarization: DiarizationConfig = field(default_factory=DiarizationConfig)

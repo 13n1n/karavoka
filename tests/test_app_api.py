@@ -216,3 +216,19 @@ def test_api_payloads_fully_prefix_aware(client, store):
         doc = client.get(path, headers=MOUNT).get_json()
         leaked = [s for s in _walk_strings(doc) if s.startswith("/") and not s.startswith("/60ce")]
         assert leaked == [], f"{path}: unprefixed absolute URLs leaked: {leaked}"
+
+
+def test_track_payload_exposes_queue_position(config, store):
+    from karavoka.app import create_app
+
+    class QueueFake(FakePipeline):
+        def queue_position(self, track_id: str):
+            return 3
+
+    app = create_app(config=config, store=store, pipeline=QueueFake(store), recover=False)
+    client = app.test_client()
+    track = store.create(RICKROLL_URL, RICKROLL_ID)
+    body = client.get(f"/api/tracks/{track.id}").get_json()["track"]
+    assert body["queue_position"] == 3
+    status = client.get(f"/api/tracks/{track.id}/status").get_json()
+    assert status["queue_position"] == 3

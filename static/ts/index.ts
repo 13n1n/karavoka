@@ -59,7 +59,8 @@ function watch(trackId: string): void {
     }
     const cells = row.querySelectorAll("td");
     if (cells.length >= 3) {
-      (cells[1] as HTMLElement).innerHTML = `<span class="badge ${status.status}">${status.status}</span>`;
+      const qp = status.queue_position ?? null;
+      (cells[1] as HTMLElement).innerHTML = `<span class="badge ${status.status}">${qp ? `${status.status} · #${qp}` : status.status}</span>`;
       (cells[2] as HTMLElement).innerHTML =
         `<div class="bar"><div class="fill" style="width:${status.overall_progress}%"></div></div>` +
         `<span class="detail">${escapeHtml(status.detail || status.stage || "")}</span>`;

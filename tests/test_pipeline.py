@@ -340,10 +340,10 @@ def test_remove_stops_processing_thread_and_deletes_files(store, pipeline):
     assert pipeline.remove(track.id) is True
     assert not store.track_dir(track.id).exists()
     assert store.get(track.id) is None
-    thread = pipeline._threads.get(track.id)
-    if thread is not None:
-        thread.join(timeout=2.0)
-        assert not thread.is_alive()
+    deadline2 = time.monotonic() + 2.0
+    while time.monotonic() < deadline2 and track.id in pipeline._running:
+        time.sleep(0.01)
+    assert track.id not in pipeline._running
     assert pipeline.remove(track.id) is False
 
 

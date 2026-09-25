@@ -62,6 +62,10 @@ def create_app(
     if recover:
         pipeline.recover()
 
+    def _queue_pos(track_id: str) -> int | None:
+        queue_pos = getattr(pipeline, "queue_position", None)
+        return queue_pos(track_id) if callable(queue_pos) else None
+
     def get_track_or_404(track_id: str) -> Track:
         track = store.get(track_id)
         if track is None:
@@ -72,6 +76,7 @@ def create_app(
         payload = asdict(track)
         payload["overall_progress"] = track.overall_progress()
         payload["variants"] = store.ready_variants(track.id)
+        payload["queue_position"] = _queue_pos(track.id)
         payload["media_urls"] = {variant: f"{_base_path()}/api/tracks/{track.id}/media/{variant}" for variant in payload["variants"]}
         if include_karaoke:
             payload["karaoke"] = store.load_yaml(track.id, "karaoke.yaml")
@@ -132,6 +137,7 @@ def create_app(
             {
                 "id": track.id,
                 "status": track.status,
+                "queue_position": _queue_pos(track.id),
                 "stage": track.stage,
                 "stage_progress": track.stage_progress,
                 "overall_progress": track.overall_progress(),

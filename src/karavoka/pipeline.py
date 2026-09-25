@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import contextlib
 import logging
+import queue as queue_mod
 import threading
 import time
 from pathlib import Path
@@ -72,20 +73,37 @@ class Pipeline:
             temperature=config.llm.temperature,
         )
         self.jar = CookieJar(Path(config.data_dir))
-        self._threads: dict[str, threading.Thread] = {}
+        self._queue: queue_mod.Queue[str] = queue_mod.Queue()
+        self._queued: set[str] = set()
+        self._running: set[str] = set()
+        self._done_events: dict[str, threading.Event] = {}
         self._cancel_events: dict[str, threading.Event] = {}
         self._lock = threading.Lock()
+        self.workers = max(1, int(getattr(config.pipeline, "workers", 1) or 1))
+        for i in range(self.workers):
+            threading.Thread(target=self._worker, name=f"pipeline-worker-{i}", daemon=True).start()
 
     def enqueue(self, track_id: str) -> bool:
+        """Add a track to the FIFO queue; a worker picks it up when free."""
         with self._lock:
-            if track_id in self._threads and self._threads[track_id].is_alive():
+            if track_id in self._running or track_id in self._queued:
                 return False
-            self._cancel_events[track_id] = threading.Event()
-            thread = threading.Thread(target=self._run, args=(track_id,), name=f"pipeline-{track_id}", daemon=True)
-            self._threads[track_id] = thread
-            log.info("track %s: enqueued", track_id)
-            thread.start()
+            self._queued.add(track_id)
+            self._cancel_events.setdefault(track_id, threading.Event())
+            self._done_events.setdefault(track_id, threading.Event()).clear()
+            self._queue.put(track_id)
+            log.info("track %s: queued", track_id)
             return True
+
+    def queue_position(self, track_id: str) -> int | None:
+        """1-based position in the wait queue; None when running or absent."""
+        with self._lock:
+            if track_id not in self._queued:
+                return None
+            try:
+                return list(self._queue.queue).index(track_id) + 1
+            except ValueError:
+                return None
 
     def cancel(self, track_id: str) -> None:
         event = self._cancel_events.get(track_id)
@@ -93,16 +111,17 @@ class Pipeline:
             event.set()
 
     def remove(self, track_id: str) -> bool:
-        """Cancel processing, wait briefly for the thread, delete all track files."""
+        """Cancel processing, wait briefly for the worker, delete all track files."""
         with self._lock:
             self.cancel(track_id)
-            thread = self._threads.get(track_id)
-            if thread is not None and thread.is_alive():
-                thread.join(timeout=5.0)
-                if thread.is_alive():
-                    log.warning("track %s: worker still busy, deleting files anyway", track_id)
-            self._threads.pop(track_id, None)
+            done = self._done_events.get(track_id)
+        if done is not None:
+            done.wait(timeout=5.0)
+        with self._lock:
+            self._queued.discard(track_id)
+            self._running.discard(track_id)
             self._cancel_events.pop(track_id, None)
+            self._done_events.pop(track_id, None)
             deleted = self.store.delete(track_id)
         if deleted:
             log.info("track %s: removed (all files deleted)", track_id)
@@ -120,12 +139,40 @@ class Pipeline:
         restarted = 0
         for track in self.store.list():
             if track.status in {"queued", "processing"} and self.enqueue(track.id):
+                if track.status == "processing":
+                    self.store.update(track.id, status="queued", stage="", stage_progress=0.0, detail="requeued after restart")
                 restarted += 1
         if restarted:
             log.info("recovered %d interrupted track(s)", restarted)
         else:
             log.debug("no interrupted tracks to recover")
         return restarted
+
+    def _worker(self) -> None:
+        """FIFO consumer: one track at a time (per worker), skip cancelled/gone."""
+        while True:
+            track_id = self._queue.get()
+            try:
+                with self._lock:
+                    self._queued.discard(track_id)
+                    skip = self._cancelled(track_id) or self.store.get(track_id) is None
+                    if not skip:
+                        self._running.add(track_id)
+                if skip:
+                    log.info("track %s: dequeued without processing (cancelled or deleted)", track_id)
+                else:
+                    try:
+                        self._run(track_id)
+                    finally:
+                        with self._lock:
+                            self._running.discard(track_id)
+            finally:
+                with self._lock:
+                    done = self._done_events.pop(track_id, None)
+                    self._cancel_events.pop(track_id, None)
+                if done is not None:
+                    done.set()
+                self._queue.task_done()
 
     def _progress(self, track_id: str, stage: str, pct: float, detail: str = "") -> None:
         self._check_cancel(track_id)

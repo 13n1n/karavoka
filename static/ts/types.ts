@@ -42,6 +42,7 @@ export interface KaraokeData {
 export interface TrackStatus {
   id: string;
   status: string;
+  queue_position?: number | null;
   stage: string;
   stage_progress: number;
   overall_progress: number;

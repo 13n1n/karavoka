@@ -19,6 +19,7 @@ export interface TrackPayload {
   url: string;
   title: string;
   status: string;
+  queue_position?: number | null;
   stage: string;
   stage_progress: number;
   overall_progress: number;

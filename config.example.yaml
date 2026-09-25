@@ -14,6 +14,10 @@ server:
 
 data_dir: data                 # track YAMLs + media live under <data_dir>/tracks/<id>/
 
+pipeline:
+  workers: 1                   # parallel pipeline workers; new links always enqueue
+                               # (FIFO); 1 = one track processed at a time
+
 services:
   whisperx_url: http://192.168.0.126:8001
   demucs_url: http://192.168.0.126:8002

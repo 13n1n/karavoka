@@ -22,7 +22,7 @@ cp config.example.yaml config.yaml
 uv run karavoka               # http://127.0.0.1:8080  (flask dev: KARAVOKA_SERVER__BACKEND=flask)
 ```
 
-Paste `https://www.youtube.com/watch?v=dQw4w9WgXcQ`, wait for the pipeline
+Paste `https://www.youtube.com/watch?v=dQw4w9WgXcQ` — the link is **enqueued** (FIFO, one track processes at a time; queued rows show their position, `pipeline.workers` in config.yaml raises parallelism), wait for the pipeline
 (download → extract → separate → transcribe → group → remux), open the track.
 Default audio is the **instrumental** stem; `vocals` and `original` are one
 click away and switching preserves the playing position. Caption transparency
