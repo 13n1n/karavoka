@@ -75,7 +75,7 @@
 {% endblock %}
 {% block scripts %}
 <script type="module">
-  import { initEdit } from "/static/js/edit.js";
+  import { initEdit } from "{{ url_for('static', filename='js/edit.js') }}";
   initEdit({{ track_id | tojson }});
 </script>
 {% endblock %}

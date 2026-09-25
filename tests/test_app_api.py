@@ -178,3 +178,13 @@ def test_media_serving_with_range(client, store):
     assert partial.headers["Content-Range"].startswith("bytes 0-99/")
     assert client.get(f"/api/tracks/{track.id}/media/original").status_code == 404
     assert client.get(f"/api/tracks/{track.id}/media/bogus").status_code == 404
+
+
+@pytest.mark.parametrize("page", ["/", "/track/dQw4w9WgXcQ"])
+def test_pages_use_forwarded_prefix_for_assets(app, client, store, page):
+    """Reverse-proxy path mounts (/60ce) must prefix static asset URLs."""
+    store.create(RICKROLL_URL, RICKROLL_ID)
+    for path in (page, f"{page}/edit" if page != "/" else page):
+        html = client.get(path, headers={"X-Forwarded-Prefix": "/60ce"}).get_data(as_text=True)
+        assert '"/static/js/' not in html
+        assert '"/60ce/static/js/' in html or "/60ce/static/" in html

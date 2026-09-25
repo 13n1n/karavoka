@@ -1,4 +1,4 @@
-import { createTrack, deleteTrack, fetchTracks, pollStatus } from "./api.js";
+import { appUrl, createTrack, deleteTrack, fetchTracks, pollStatus } from "./api.js";
 import type { Poller, TrackPayload } from "./api.js";
 import { digitsOnlyField, parseLineLimit } from "./limit.js";
 
@@ -17,14 +17,14 @@ function rowHtml(track: TrackPayload): string {
   const failed = track.status === "failed";
   const badge = failed ? "failed" : track.status;
   return `
-    <td class="title"><a href="/track/${track.id}">${escapeHtml(track.title || track.id)}</a></td>
+    <td class="title"><a href="${appUrl(`/track/${track.id}`)}">${escapeHtml(track.title || track.id)}</a></td>
     <td><span class="badge ${badge}">${badge}</span></td>
     <td class="progress-cell">
       <div class="bar"><div class="fill" style="width:${progress}%"></div></div>
       <span class="detail">${escapeHtml(track.detail || track.stage || "")}</span>
     </td>
     <td>${failed ? `<span class="error-text">${escapeHtml(track.error || "")}</span>` : ""}</td>
-    <td><a href="/track/${track.id}" class="open ${ready ? "" : "disabled"}">${ready ? "Open" : "…"}</a></td>
+    <td><a href="${appUrl(`/track/${track.id}`)}" class="open ${ready ? "" : "disabled"}">${ready ? "Open" : "…"}</a></td>
     <td class="actions">
       <button type="button" class="remove" data-id="${track.id}"
         title="Stop processing and delete all files">✕</button>

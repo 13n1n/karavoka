@@ -15,7 +15,7 @@
   <div class="controls">
     <div id="variants" class="variants"></div>
     <div class="controls-right">
-      <a class="edit-link" href="/track/{{ track_id }}/edit">Edit lyrics</a>
+      <a class="edit-link" href="{{ url_for('edit_page', track_id=track_id) }}/edit">Edit lyrics</a>
       <label class="alpha">
         caption transparency
         <input id="alpha" type="range" min="0.1" max="1" step="0.05" value="0.9">
@@ -27,7 +27,7 @@
 {% endblock %}
 {% block scripts %}
 <script type="module">
-  import { initTrack } from "/static/js/track.js";
+  import { initTrack } from "{{ url_for('static', filename='js/track.js') }}";
   initTrack({{ track_id | tojson }});
 </script>
 {% endblock %}

@@ -30,7 +30,7 @@
 {% endblock %}
 {% block scripts %}
 <script type="module">
-  import { initIndex } from "/static/js/index.js";
+  import { initIndex } from "{{ url_for('static', filename='js/index.js') }}";
   initIndex();
 </script>
 {% endblock %}
