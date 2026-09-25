@@ -9,6 +9,11 @@ export function appUrl(path: string): string {
   return `${BASE_PATH}${path}`;
 }
 
+// All API calls go through here: paths are app-root-absolute ("/api/...") and
+// get the mount prefix (BASE_PATH) applied — prefix changes stay invisible.
+const kf = (path: string, init?: RequestInit): Promise<Response> =>
+  window.fetch(appUrl(path), init);
+
 export interface TrackPayload {
   id: string;
   url: string;
@@ -34,12 +39,12 @@ async function json<T>(response: Response): Promise<T> {
 }
 
 export async function fetchTrack(id: string): Promise<TrackPayload> {
-  const data = await json<{ track: TrackPayload }>(await fetch(`/api/tracks/${id}`));
+  const data = await json<{ track: TrackPayload }>(await kf(`/api/tracks/${id}`));
   return data.track;
 }
 
 export async function fetchTracks(): Promise<TrackPayload[]> {
-  const data = await json<{ tracks: TrackPayload[] }>(await fetch("/api/tracks"));
+  const data = await json<{ tracks: TrackPayload[] }>(await kf("/api/tracks"));
   return data.tracks;
 }
 
@@ -54,7 +59,7 @@ export async function createTrack(
   opts: { useLlm?: boolean; userLyrics?: string; maxLineChars?: number } = {}
 ): Promise<TrackPayload> {
   const data = await json<{ track: TrackPayload }>(
-    await fetch("/api/tracks", {
+    await kf("/api/tracks", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
@@ -69,14 +74,14 @@ export async function createTrack(
 }
 
 export async function deleteTrack(id: string): Promise<void> {
-  const response = await fetch(`/api/tracks/${id}`, { method: "DELETE" });
+  const response = await kf(`/api/tracks/${id}`, { method: "DELETE" });
   if (!response.ok && response.status !== 404) {
     throw new Error(`${response.status}: ${(await response.text()).slice(0, 200)}`);
   }
 }
 
 export async function fetchStatus(id: string): Promise<TrackStatus> {
-  return json<TrackStatus>(await fetch(`/api/tracks/${id}/status`));
+  return json<TrackStatus>(await kf(`/api/tracks/${id}/status`));
 }
 
 export async function updateKaraoke(
@@ -84,7 +89,7 @@ export async function updateKaraoke(
   changes: { styling?: Record<string, unknown>; speakers?: Record<string, unknown> }
 ): Promise<KaraokeData> {
   const data = await json<{ karaoke: KaraokeData }>(
-    await fetch(`/api/tracks/${id}/karaoke`, {
+    await kf(`/api/tracks/${id}/karaoke`, {
       method: "PUT",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(changes),
@@ -104,16 +109,16 @@ async function emptyOk(response: Response): Promise<void> {
 }
 
 export async function startEdit(id: string): Promise<void> {
-  await emptyOk(await fetch(`/api/tracks/${id}/edit/start`, { method: "POST" }));
+  await emptyOk(await kf(`/api/tracks/${id}/edit/start`, { method: "POST" }));
 }
 
 export async function fetchDraft(id: string): Promise<KaraokeData> {
-  const data = await json<{ karaoke: KaraokeData }>(await fetch(`/api/tracks/${id}/edit`));
+  const data = await json<{ karaoke: KaraokeData }>(await kf(`/api/tracks/${id}/edit`));
   return data.karaoke;
 }
 
 export async function saveDraft(id: string, karaoke: KaraokeData): Promise<void> {
-  const response = await fetch(`/api/tracks/${id}/edit`, {
+  const response = await kf(`/api/tracks/${id}/edit`, {
     method: "PUT",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ karaoke }),
@@ -124,7 +129,7 @@ export async function saveDraft(id: string, karaoke: KaraokeData): Promise<void>
 }
 
 export async function fetchDraftRaw(id: string): Promise<string> {
-  const response = await fetch(`/api/tracks/${id}/edit/raw`);
+  const response = await kf(`/api/tracks/${id}/edit/raw`);
   if (!response.ok) {
     throw new Error(`${response.status}`);
   }
@@ -132,7 +137,7 @@ export async function fetchDraftRaw(id: string): Promise<string> {
 }
 
 export async function saveDraftRaw(id: string, text: string): Promise<void> {
-  const response = await fetch(`/api/tracks/${id}/edit/raw`, { method: "PUT", body: text });
+  const response = await kf(`/api/tracks/${id}/edit/raw`, { method: "PUT", body: text });
   if (!response.ok) {
     throw new Error((await response.text()).slice(0, 300));
   }
@@ -140,26 +145,26 @@ export async function saveDraftRaw(id: string, text: string): Promise<void> {
 
 export async function submitDraft(id: string): Promise<string> {
   const data = await json<{ result: string }>(
-    await fetch(`/api/tracks/${id}/edit/submit`, { method: "POST" })
+    await kf(`/api/tracks/${id}/edit/submit`, { method: "POST" })
   );
   return data.result;
 }
 
 export async function cancelDraft(id: string): Promise<boolean> {
   const data = await json<{ discarded: boolean }>(
-    await fetch(`/api/tracks/${id}/edit/cancel`, { method: "POST" })
+    await kf(`/api/tracks/${id}/edit/cancel`, { method: "POST" })
   );
   return data.discarded;
 }
 
 export async function fetchHistory(id: string): Promise<BackupEntry[]> {
-  const data = await json<{ backups: BackupEntry[] }>(await fetch(`/api/tracks/${id}/edit/history`));
+  const data = await json<{ backups: BackupEntry[] }>(await kf(`/api/tracks/${id}/edit/history`));
   return data.backups;
 }
 
 export async function restoreBackup(id: string, name: string): Promise<string> {
   const data = await json<{ result: string }>(
-    await fetch(`/api/tracks/${id}/edit/history/${encodeURIComponent(name)}/restore`, { method: "POST" })
+    await kf(`/api/tracks/${id}/edit/history/${encodeURIComponent(name)}/restore`, { method: "POST" })
   );
   return data.result;
 }
@@ -171,7 +176,7 @@ export async function realignDraft(
   opts: { mode: RealignMode; maxLineChars: number }
 ): Promise<KaraokeData> {
   const data = await json<{ karaoke: KaraokeData }>(
-    await fetch(`/api/tracks/${id}/edit/align`, {
+    await kf(`/api/tracks/${id}/edit/align`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ mode: opts.mode, max_line_chars: opts.maxLineChars }),

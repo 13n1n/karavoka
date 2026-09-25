@@ -180,11 +180,39 @@ def test_media_serving_with_range(client, store):
     assert client.get(f"/api/tracks/{track.id}/media/bogus").status_code == 404
 
 
-@pytest.mark.parametrize("page", ["/", "/track/dQw4w9WgXcQ"])
-def test_pages_use_forwarded_prefix_for_assets(app, client, store, page):
-    """Reverse-proxy path mounts (/60ce) must prefix static asset URLs."""
-    store.create(RICKROLL_URL, RICKROLL_ID)
-    for path in (page, f"{page}/edit" if page != "/" else page):
-        html = client.get(path, headers={"X-Forwarded-Prefix": "/60ce"}).get_data(as_text=True)
-        assert '"/static/js/' not in html
-        assert '"/60ce/static/js/' in html or "/60ce/static/" in html
+MOUNT = {"X-Forwarded-Prefix": "/60ce"}
+
+
+def _walk_strings(node):
+    if isinstance(node, str):
+        yield node
+    elif isinstance(node, dict):
+        for value in node.values():
+            yield from _walk_strings(value)
+    elif isinstance(node, list):
+        for value in node:
+            yield from _walk_strings(value)
+
+
+def test_pages_fully_prefix_aware(client, store):
+    """Under a reverse-proxy path mount (/60ce) no page may leak unprefixed
+    root-absolute asset/link refs, and the JS base meta carries the prefix."""
+    track = store.create(RICKROLL_URL, RICKROLL_ID)
+    for path in ("/", f"/track/{track.id}", f"/track/{track.id}/edit"):
+        html = client.get(path, headers=MOUNT).get_data(as_text=True)
+        assert 'content="/60ce"' in html, f"{path}: base meta missing the prefix"
+        for bad in ('"/static', '"/api', "from \"/static", 'href="/"'):
+            assert bad not in html, f"{path}: unprefixed ref {bad!r} leaked"
+        assert "/60ce/static/js/" in html, f"{path}: assets not prefixed"
+
+
+def test_api_payloads_fully_prefix_aware(client, store):
+    """Every absolute URL a payload carries must sit under the mount."""
+    track = store.create(RICKROLL_URL, RICKROLL_ID)
+    media = store.media_dir(track.id)
+    media.mkdir(parents=True, exist_ok=True)
+    (media / "vocals.mp4").write_bytes(b"")
+    for path in ("/api/tracks", f"/api/tracks/{track.id}"):
+        doc = client.get(path, headers=MOUNT).get_json()
+        leaked = [s for s in _walk_strings(doc) if s.startswith("/") and not s.startswith("/60ce")]
+        assert leaked == [], f"{path}: unprefixed absolute URLs leaked: {leaked}"
