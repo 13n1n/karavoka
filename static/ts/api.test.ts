@@ -26,3 +26,27 @@ describe("appUrl", () => {
     expect(appUrl("/api/tracks")).toBe("/api/tracks");
   });
 });
+
+describe("api fetch calls", () => {
+  it("prefixes exactly once under a mount (no double prefix)", async () => {
+    const calls: string[] = [];
+    (globalThis as unknown as { fetch: unknown }).fetch = (input: RequestInfo | URL) => {
+      calls.push(String(input));
+      return Promise.resolve(new Response(JSON.stringify({ tracks: [] }), { status: 200 }));
+    };
+    const { fetchTracks } = await loadWithMeta("/60ce");
+    await fetchTracks();
+    expect(calls).toEqual(["/60ce/api/tracks"]);
+  });
+
+  it("stays root-absolute when unmounted", async () => {
+    const calls: string[] = [];
+    (globalThis as unknown as { fetch: unknown }).fetch = (input: RequestInfo | URL) => {
+      calls.push(String(input));
+      return Promise.resolve(new Response(JSON.stringify({ tracks: [] }), { status: 200 }));
+    };
+    const { fetchTracks } = await loadWithMeta(null);
+    await fetchTracks();
+    expect(calls).toEqual(["/api/tracks"]);
+  });
+});

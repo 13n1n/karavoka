@@ -7,19 +7,6 @@
   <title>{% block title %}karavoka{% endblock %}</title>
   <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='0.9em' font-size='90'>🎤</text></svg>">
   <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
-  <script>
-    // Root-absolute fetch prefixing for reverse-proxy path mounts (e.g. /60ce).
-    // Runs before the deferred module scripts; api.js relies on it too.
-    (() => {
-      const base = document.querySelector('meta[name="karavoka-base"]')?.content ?? "";
-      if (!base) return;
-      const raw = window.fetch.bind(window);
-      window.fetch = (input, init) => {
-        if (typeof input === "string" && input.startsWith("/")) input = base + input;
-        return raw(input, init);
-      };
-    })();
-  </script>
 </head>
 <body>
   <header>

@@ -12,7 +12,7 @@ export function appUrl(path: string): string {
 // All API calls go through here: paths are app-root-absolute ("/api/...") and
 // get the mount prefix (BASE_PATH) applied — prefix changes stay invisible.
 const kf = (path: string, init?: RequestInit): Promise<Response> =>
-  window.fetch(appUrl(path), init);
+  globalThis.fetch(appUrl(path), init);
 
 export interface TrackPayload {
   id: string;
