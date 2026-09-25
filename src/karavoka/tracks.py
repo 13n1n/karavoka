@@ -3,30 +3,37 @@
 from __future__ import annotations
 
 import contextlib
+import hashlib
 import os
+import re
 import shutil
 import tempfile
 import threading
 import time
 import uuid
 from dataclasses import asdict, dataclass, field
+from datetime import datetime
 from pathlib import Path
 from typing import Any
 
 import yaml
 
-STAGES = ("download", "extract", "separate", "transcribe", "group", "remux")
+STAGES = ("download", "extract", "separate", "transcribe", "align", "group", "remux")
 
 STAGE_WEIGHTS = {
     "download": (0.0, 25.0),
     "extract": (25.0, 30.0),
-    "separate": (30.0, 75.0),
-    "transcribe": (75.0, 95.0),
-    "group": (95.0, 97.0),
-    "remux": (97.0, 100.0),
+    "separate": (30.0, 70.0),
+    "transcribe": (70.0, 90.0),
+    "align": (90.0, 93.0),
+    "group": (93.0, 96.0),
+    "remux": (96.0, 100.0),
 }
 
 VARIANTS = ("original", "vocals", "instrumental")
+KARAOKE_NAME = "karaoke.yaml"
+DRAFT_NAME = "karaoke.edit.yaml"
+BACKUP_RE = re.compile(r"^karaoke\.(\d{8}-\d{6})(?:\.\d+)?\.bak\.yaml$")
 
 
 @dataclass
@@ -41,6 +48,9 @@ class Track:
     stage_progress: float = 0.0
     detail: str = ""
     error: str | None = None
+    llm_align: bool = False
+    user_lyrics: str | None = None
+    max_line_chars: int = 0
     created: float = field(default_factory=time.time)
     updated: float = field(default_factory=time.time)
 
@@ -90,13 +100,27 @@ class TrackStore:
     def media_dir(self, track_id: str) -> Path:
         return self.track_dir(track_id) / "media"
 
-    def create(self, url: str, video_id: str) -> Track:
+    def create(
+        self,
+        url: str,
+        video_id: str,
+        llm_align: bool = False,
+        user_lyrics: str | None = None,
+        max_line_chars: int = 0,
+    ) -> Track:
         track_id = video_id or uuid.uuid4().hex[:12]
         with self._lock:
             existing = self.get(track_id)
             if existing is not None:
                 return existing
-            track = Track(id=track_id, url=url, video_id=video_id)
+            track = Track(
+                id=track_id,
+                url=url,
+                video_id=video_id,
+                llm_align=llm_align,
+                user_lyrics=user_lyrics,
+                max_line_chars=max(0, int(max_line_chars)),
+            )
             self.track_dir(track_id).mkdir(parents=True, exist_ok=True)
             self.save_meta(track)
             return track
@@ -161,3 +185,88 @@ class TrackStore:
 
     def ready_variants(self, track_id: str) -> list[str]:
         return [v for v in VARIANTS if self.media_path(track_id, v) is not None]
+
+    def karaoke_path(self, track_id: str) -> Path:
+        return self.path(track_id, KARAOKE_NAME)
+
+    def draft_path(self, track_id: str) -> Path:
+        return self.path(track_id, DRAFT_NAME)
+
+    def _backup_name(self, track_id: str) -> Path:
+        base = datetime.now().strftime("%Y%m%d-%H%M%S")
+        candidate = self.path(track_id, f"karaoke.{base}.bak.yaml")
+        counter = 1
+        while candidate.exists():
+            candidate = self.path(track_id, f"karaoke.{base}.{counter}.bak.yaml")
+            counter += 1
+        return candidate
+
+    @staticmethod
+    def _file_hash(path: Path) -> str:
+        if not path.is_file():
+            return ""
+        return hashlib.sha256(path.read_bytes()).hexdigest()
+
+    def start_draft(self, track_id: str) -> bool:
+        with self._lock:
+            live = self.karaoke_path(track_id)
+            if not live.is_file():
+                raise FileNotFoundError(f"karaoke.yaml missing for {track_id}")
+            draft = self.draft_path(track_id)
+            if draft.is_file():
+                return False
+            shutil.copy2(live, draft)
+            return True
+
+    def discard_draft(self, track_id: str) -> bool:
+        with self._lock:
+            draft = self.draft_path(track_id)
+            if draft.is_file():
+                draft.unlink()
+                return True
+            return False
+
+    def submit_draft(self, track_id: str) -> str:
+        with self._lock:
+            live = self.karaoke_path(track_id)
+            draft = self.draft_path(track_id)
+            if not live.is_file() or not draft.is_file():
+                raise FileNotFoundError(f"live karaoke or draft missing for {track_id}")
+            if self._file_hash(live) == self._file_hash(draft):
+                draft.unlink()
+                return "noop"
+            backup = self._backup_name(track_id)
+            os.replace(live, backup)
+            os.replace(draft, live)
+            return "swapped"
+
+    def list_backups(self, track_id: str) -> list[dict[str, Any]]:
+        backups: list[dict[str, Any]] = []
+        track_dir = self.track_dir(track_id)
+        if not track_dir.is_dir():
+            return backups
+        for entry in track_dir.iterdir():
+            match = BACKUP_RE.match(entry.name)
+            if entry.is_file() and match:
+                stamp = match.group(1)
+                when = datetime.strptime(stamp, "%Y%m%d-%H%M%S").timestamp()
+                backups.append({"name": entry.name, "when": when, "size": entry.stat().st_size})
+        return sorted(backups, key=lambda b: b["when"], reverse=True)
+
+    def restore_backup(self, track_id: str, name: str) -> str:
+        if not BACKUP_RE.match(name):
+            raise ValueError(f"invalid backup name: {name}")
+        with self._lock:
+            live = self.karaoke_path(track_id)
+            source = self.track_dir(track_id) / name
+            if not source.is_file():
+                raise FileNotFoundError(f"backup {name} not found")
+            if self.draft_path(track_id).is_file():
+                raise RuntimeError("draft exists: submit or cancel the edit first")
+            if self._file_hash(live) == self._file_hash(source):
+                return "noop"
+            backup = self._backup_name(track_id)
+            if live.is_file():
+                os.replace(live, backup)
+            shutil.copy2(source, live)
+            return "restored"

@@ -13,6 +13,7 @@ Chrome and set KARAVOKA_E2E_CHANNEL=chrome for full decode coverage).
 
 from __future__ import annotations
 
+import json
 import os
 import threading
 import time
@@ -177,3 +178,96 @@ def test_processing_card_fits_and_video_hidden(base_url, browser):
         import shutil
 
         shutil.rmtree(track_dir, ignore_errors=True)
+
+
+def test_next_line_visible_during_countdown(browser, base_url):
+    import json as jsonlib
+    import urllib.request
+
+    with urllib.request.urlopen(f"{base_url}/api/tracks/{RICKROLL_ID}") as response:
+        karaoke = jsonlib.load(response)["track"]["karaoke"]
+    page = browser.new_page()
+    try:
+        page.goto(f"{base_url}/", wait_until="domcontentloaded")
+        state = page.evaluate(
+            """async ([lines, t]) => {
+              const mod = await import('/static/js/timeline.js');
+              return mod.captionState(lines, t, {gapThreshold: 5, resumeThreshold: 3});
+            }""",
+            [karaoke["lines"], 12.0],
+        )
+    finally:
+        page.close()
+    assert state["countdownSeconds"] is not None
+    assert state["next"] is not None, "next line must stay visible during countdown"
+    assert state["next"]["start"] > 12.0
+
+
+def test_pseudo_fullscreen_toggle(page):
+    page.locator("#fs-button").click()
+    page.wait_for_timeout(200)
+    assert page.evaluate("() => document.querySelector('.video-wrap').classList.contains('pseudo-full')")
+    box = page.evaluate("() => document.querySelector('.video-wrap').getBoundingClientRect()")
+    viewport = page.evaluate("() => ({w: window.innerWidth, h: window.innerHeight})")
+    assert box["width"] >= viewport["w"] - 2
+    assert box["height"] >= viewport["h"] - 2
+    page.keyboard.press("Escape")
+    page.wait_for_timeout(200)
+    assert page.evaluate("() => !document.querySelector('.video-wrap').classList.contains('pseudo-full')")
+
+
+def test_edit_flow_draft_submit_and_rollback(browser, base_url):
+    track_dir = DATA_DIR / "tracks" / RICKROLL_ID
+    live_path = track_dir / "karaoke.yaml"
+    original = live_path.read_text(encoding="utf-8")
+    backups_before = {entry.name for entry in track_dir.glob("karaoke.*.bak.yaml")}
+    page, errors = _page_with_error_capture(browser, f"{base_url}/track/{RICKROLL_ID}/edit")
+    try:
+        assert page.evaluate("() => document.getElementById('video').hidden") is False
+        rows = page.locator(".line-row").count()
+        chips = page.locator(".word-chip").count()
+        assert rows >= 5 and chips >= 30, f"lines not rendered: rows={rows} chips={chips}"
+        first_chip = page.locator(".word-chip").first
+        first_chip.click()
+        assert page.locator("#word-editor").is_visible()
+        before = page.evaluate("() => parseFloat(document.getElementById('we-start').value)")
+        page.locator("#we-start-plus").click()
+        page.wait_for_timeout(700)
+        after_draft = page.evaluate("() => parseFloat(document.getElementById('we-start').value)")
+        assert after_draft > before, "stepper did not change the start time"
+        page.screenshot(path="/tmp/opencode/smoke-edit.png")
+        page.once("dialog", lambda d: d.accept())
+        page.locator("#submit-button").click()
+        page.wait_for_url(f"{base_url}/track/{RICKROLL_ID}", timeout=10000)
+        import urllib.request
+
+        with urllib.request.urlopen(f"{base_url}/api/tracks/{RICKROLL_ID}") as response:
+            live = json.loads(response.read())["track"]["karaoke"]
+        original_doc = yaml.safe_load(original)
+        assert live["lines"][0]["words"][0]["start"] > original_doc["lines"][0]["words"][0]["start"], (
+            "submitted karaoke.yaml must carry the edited timestamp"
+        )
+        backups_after = {entry.name for entry in track_dir.glob("karaoke.*.bak.yaml")}
+        assert len(backups_after) == len(backups_before) + 1, "submit must create exactly one backup"
+        with urllib.request.urlopen(
+            urllib.request.Request(
+                f"{base_url}/api/tracks/{RICKROLL_ID}/edit/history/{sorted(backups_after - backups_before)[0]}/restore",
+                data=b"",
+                method="POST",
+            )
+        ) as response:
+            assert response.status == 200
+        assert (
+            yaml.safe_load(live_path.read_text(encoding="utf-8"))["lines"][0]["words"][0]["start"]
+            == original_doc["lines"][0]["words"][0]["start"]
+        )
+    finally:
+        page.close()
+        live_path.write_text(original, encoding="utf-8")
+        for entry in track_dir.glob("karaoke.*.bak.yaml"):
+            if entry.name not in backups_before:
+                entry.unlink()
+        draft = track_dir / "karaoke.edit.yaml"
+        if draft.exists():
+            draft.unlink()
+        assert not errors, f"browser errors: {errors[:5]}"

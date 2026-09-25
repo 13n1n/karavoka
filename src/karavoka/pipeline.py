@@ -10,10 +10,13 @@ from pathlib import Path
 from typing import Self
 
 from . import browser, ffmpeg, lyrics
+from .alignment import AlignmentError, align_with_llm
 from .config import Config
 from .cookies import CookieJar, classify_ytdlp_error
 from .ffmpeg import FfmpegError
+from .lyrics import DEFAULT_GROUPING
 from .services.demucs_client import DemucsClient, DemucsError
+from .services.llm_client import LLMClient, LLMError
 from .services.whisperx_client import WhisperXClient, WhisperXError
 from .tracks import STAGES, Track, TrackStore
 from .ytdlp import DownloadResult, YtDlp, YtDlpError
@@ -61,6 +64,13 @@ class Pipeline:
         self.ytdlp = YtDlp(config, Path(config.data_dir))
         self.demucs = DemucsClient(config.services.demucs_url)
         self.whisperx = WhisperXClient(config.services.whisperx_url)
+        self.llm = LLMClient(
+            config.llm.url,
+            model=config.llm.model,
+            timeout=config.llm.timeout,
+            max_tokens=config.llm.max_tokens,
+            temperature=config.llm.temperature,
+        )
         self.jar = CookieJar(Path(config.data_dir))
         self._threads: dict[str, threading.Thread] = {}
         self._cancel_events: dict[str, threading.Event] = {}
@@ -323,12 +333,110 @@ class Pipeline:
         )
         self._progress(track_id, "transcribe", 100.0, "transcribed")
 
+    def _stage_align(self, track_id: str) -> None:
+        track = self.store.get(track_id)
+        if track is None:
+            raise PipelineCancelled(track_id)
+        if not track.llm_align:
+            return
+        if self.store.load_yaml(track_id, "karaoke.yaml") is not None:
+            log.debug("track %s: karaoke exists, skipping llm alignment", track_id)
+            return
+        transcription = self.store.load_yaml(track_id, "transcription.yaml")
+        if transcription is None:
+            raise FileNotFoundError(f"transcription missing for {track_id}")
+        words = lyrics.words_from_transcription(transcription)
+        lyrics_text = track.user_lyrics or str(transcription.get("text", ""))
+        wide = float(self.config.defaults.grouping.wide_space)
+        self._progress(track_id, "align", 20.0, "asking llm to align lyrics")
+        try:
+            lines = align_with_llm(
+                self.llm, words, lyrics_text, wide_space=wide, max_line_chars=track.max_line_chars
+            )
+        except (AlignmentError, LLMError, RuntimeError, ValueError) as exc:
+            log.warning("track %s: llm alignment failed (%s); heuristic grouping will be used", track_id, exc)
+            self._progress(track_id, "align", 100.0, "llm unavailable, using heuristic")
+            return
+        defaults = self.config.defaults
+        grouping = {**vars(defaults.grouping), "source": "llm"}
+        karaoke = {
+            "version": 2,
+            "language": transcription.get("language", "unknown"),
+            "grouping": grouping,
+            "speakers": dict(defaults.speakers),
+            "styling": dict(defaults.styling),
+            "lines": lines,
+        }
+        self.store.save_yaml(track_id, "karaoke.yaml", karaoke)
+        log.info("track %s: llm aligned lyrics into %d lines", track_id, len(lines))
+        self._progress(track_id, "align", 100.0, "llm aligned")
+
+    def _draft_words(self, track_id: str) -> tuple[dict, list[lyrics.Word]]:
+        draft = self.store.load_yaml(track_id, "karaoke.edit.yaml")
+        if draft is None:
+            raise FileNotFoundError(f"no edit draft for {track_id}")
+        if not draft.get("lines"):
+            raise FileNotFoundError(f"draft has no lines for {track_id}")
+        words: list[lyrics.Word] = []
+        for line in draft["lines"]:
+            for word in line.get("words", []):
+                cleaned = lyrics.clean_words([word])
+                words.extend(cleaned)
+        if not words:
+            raise FileNotFoundError(f"draft has no timed words for {track_id}")
+        return draft, words
+
+    def align_draft(self, track_id: str, mode: str = "llm", max_line_chars: int | None = None) -> dict:
+        """Re-align the edit draft; manual word fixes are preserved.
+
+        mode="llm" asks the LLM to regroup; mode="heuristic" regroups with the
+        built-in punctuation/silence splitter. max_line_chars (0 = unlimited)
+        overrides the track-level limit and is persisted on the track.
+        """
+        draft, words = self._draft_words(track_id)
+        track = self.store.get(track_id)
+        limit = track.max_line_chars if track is not None else 0
+        if max_line_chars is not None:
+            limit = max(0, int(max_line_chars))
+            if track is not None:
+                self.store.update(track_id, max_line_chars=limit)
+        lyrics_text = (track.user_lyrics if track else None) or " ".join(w.w for w in words)
+        grouping = draft.get("grouping") or {}
+        wide = float(grouping.get("wide_space", self.config.defaults.grouping.wide_space))
+        if mode == "heuristic":
+            params = {**vars(self.config.defaults.grouping), **grouping}
+            lines = lyrics.group_lines(
+                words,
+                max_line_chars=limit,
+                min_words=int(params.get("min_words", 3)),
+                break_gap=float(params.get("break_gap", 2.0)),
+                wide_space=wide,
+            )
+            source = "heuristic"
+        elif mode == "llm":
+            lines = align_with_llm(
+                self.llm, words, lyrics_text, wide_space=wide, max_line_chars=limit
+            )
+            source = "llm"
+        else:
+            raise ValueError(f"unknown align mode: {mode}")
+        draft["lines"] = lines
+        grouping = draft.get("grouping") or {}
+        grouping["source"] = source
+        grouping["max_line_chars"] = limit
+        draft["grouping"] = grouping
+        self.store.save_yaml(track_id, "karaoke.edit.yaml", draft)
+        log.info("track %s: draft re-aligned (%s, limit=%d) into %d lines", track_id, source, limit, len(lines))
+        return draft
+
     def _stage_group(self, track_id: str) -> None:
         if self.store.load_yaml(track_id, "karaoke.yaml") is not None:
             log.debug("track %s: karaoke.yaml exists, keeping (use regroup to rebuild)", track_id)
             self._progress(track_id, "group", 100.0, "karaoke ready")
             return
-        karaoke = self._regenerate_karaoke(track_id, {})
+        track = self.store.get(track_id)
+        overrides = {"max_line_chars": track.max_line_chars} if track is not None else {}
+        karaoke = self._regenerate_karaoke(track_id, overrides)
         log.info("track %s: grouped into %d karaoke lines", track_id, len(karaoke["lines"]))
         self._progress(track_id, "group", 100.0, "karaoke ready")
 
@@ -371,6 +479,7 @@ class Pipeline:
         styling = existing.get("styling") or dict(defaults.styling)
         speakers = existing.get("speakers") or dict(defaults.speakers)
         grouping = {**vars(defaults.grouping), **(existing.get("grouping") or {}), **grouping_overrides}
+        grouping = {key: grouping[key] for key in DEFAULT_GROUPING if key in grouping}
         karaoke = lyrics.build_karaoke(transcription, styling, speakers, grouping)
         self.store.save_yaml(track_id, "karaoke.yaml", karaoke)
         return karaoke

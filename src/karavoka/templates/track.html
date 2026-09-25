@@ -5,6 +5,7 @@
   <div class="video-wrap">
     <video id="video" controls playsinline hidden></video>
     <canvas id="overlay" hidden></canvas>
+    <button type="button" id="fs-button" class="fs-button" title="Pseudo full-screen (Esc to exit)">⤢</button>
     <div id="processing" class="processing">
       <div class="bar big"><div class="fill" style="width:0%"></div></div>
       <p id="processing-detail">waiting</p>
@@ -13,11 +14,14 @@
   </div>
   <div class="controls">
     <div id="variants" class="variants"></div>
-    <label class="alpha">
-      caption transparency
-      <input id="alpha" type="range" min="0.1" max="1" step="0.05" value="0.9">
-      <span id="alpha-value">90%</span>
-    </label>
+    <div class="controls-right">
+      <a class="edit-link" href="/track/{{ track_id }}/edit">Edit lyrics</a>
+      <label class="alpha">
+        caption transparency
+        <input id="alpha" type="range" min="0.1" max="1" step="0.05" value="0.9">
+        <span id="alpha-value">90%</span>
+      </label>
+    </div>
   </div>
 </section>
 {% endblock %}

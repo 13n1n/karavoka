@@ -7,7 +7,7 @@ def test_overall_progress_weights():
     track = Track(id="x", stage="download", stage_progress=50.0, status="processing")
     assert track.overall_progress() == 12.5
     track.stage, track.stage_progress = "separate", 50.0
-    assert track.overall_progress() == 52.5
+    assert track.overall_progress() == 50.0
     track.stage, track.stage_progress = "remux", 100.0
     assert track.overall_progress() == 100.0
     track.status = "ready"

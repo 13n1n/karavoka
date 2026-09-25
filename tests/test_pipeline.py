@@ -106,6 +106,21 @@ class FakeWhisperX:
         return self.payload
 
 
+class FakeLLM:
+    def __init__(self, response=None, error=None):
+        self.response = response or json.dumps(
+            {"lines": [[0, 1, 2, 3, 4], [5, 6, 7, 8, 9]], "drops": [], "corrections": {}}
+        )
+        self.error = error
+        self.calls = 0
+
+    def chat(self, system, user):
+        self.calls += 1
+        if self.error:
+            raise self.error
+        return self.response
+
+
 @pytest.fixture()
 def patched_ffmpeg(monkeypatch):
     def fake_extract(source, dest, progress_cb=None):
@@ -253,6 +268,57 @@ def test_regroup_respects_params_and_keeps_styling(store, pipeline):
     disk = store.load_yaml(track.id, "karaoke.yaml")
     assert disk["grouping"]["max_line_chars"] == 10
     assert disk["styling"]["alpha"] == karaoke["styling"]["alpha"]
+
+
+def test_llm_align_stage_writes_llm_lines(store, pipeline):
+    pipeline.llm = FakeLLM()
+    track = store.create(RICKROLL_URL, RICKROLL_ID, llm_align=True)
+    pipeline._run(track.id)
+    meta = store.get(track.id)
+    assert meta.status == "ready", meta.error
+    karaoke = store.load_yaml(track.id, "karaoke.yaml")
+    assert karaoke["grouping"]["source"] == "llm"
+    assert len(karaoke["lines"]) == 2
+    assert karaoke["lines"][0]["words"][0]["w"] == "never"
+    assert pipeline.llm.calls == 1
+
+
+def test_llm_align_failure_falls_back_to_heuristic(store, pipeline, caplog):
+    import logging
+
+    pipeline.llm = FakeLLM(error=RuntimeError("qwen asleep"))
+    track = store.create(RICKROLL_URL, RICKROLL_ID, llm_align=True)
+    with caplog.at_level(logging.WARNING, logger="karavoka.pipeline"):
+        pipeline._run(track.id)
+    meta = store.get(track.id)
+    assert meta.status == "ready", meta.error
+    karaoke = store.load_yaml(track.id, "karaoke.yaml")
+    assert karaoke["grouping"]["source"] == "heuristic"
+    assert karaoke["lines"]
+    assert "heuristic grouping will be used" in caplog.text
+
+
+def test_llm_align_skipped_when_disabled(store, pipeline):
+    pipeline.llm = FakeLLM()
+    track = make_track(store)
+    pipeline._run(track.id)
+    assert pipeline.llm.calls == 0
+    karaoke = store.load_yaml(track.id, "karaoke.yaml")
+    assert karaoke["grouping"]["source"] == "heuristic"
+
+
+def test_align_draft_uses_llm_and_preserves_manual_fixes(store, pipeline):
+    pipeline.llm = FakeLLM()
+    track = make_track(store)
+    pipeline._run(track.id)
+    live = store.load_yaml(track.id, "karaoke.yaml")
+    live["lines"][0]["words"][0]["w"] = "NEVER"
+    store.save_yaml(track.id, "karaoke.edit.yaml", live)
+    draft = pipeline.align_draft(track.id)
+    assert draft["grouping"]["source"] == "llm"
+    words_flat = [word for line in draft["lines"] for word in line["words"]]
+    assert words_flat[0]["w"] == "NEVER"
+    assert words_flat[0]["start"] == live["lines"][0]["words"][0]["start"]
 
 
 def test_progress_detail_updates(store, pipeline):

@@ -4,8 +4,19 @@
 <section class="add">
   <form id="add-form">
     <input id="add-url" type="url" placeholder="https://www.youtube.com/watch?v=…" required>
+    <label class="llm-check" title="Ask the LAN LLM to group the transcribed words into lyric lines (falls back to the built-in splitter when it fails)">
+      <input id="add-llm" type="checkbox" checked> align lines with LLM
+    </label>
     <button type="submit">Add track</button>
   </form>
+  <details class="lyrics-spoiler">
+    <summary>user lyrics (optional — used verbatim for LLM alignment)</summary>
+    <label class="line-limit" title="Maximum characters per lyric line while grouping (alignment time only; the renderer wraps overflows automatically)">
+      max line chars <input id="add-line-limit" type="text" inputmode="numeric" pattern="[0-9]*" value="0" size="4" autocomplete="off">
+      <span>0 = unlimited</span>
+    </label>
+    <textarea id="add-lyrics" rows="6" placeholder="Paste the song lyrics here, one line per lyric line…"></textarea>
+  </details>
   <p id="add-error" class="error-text"></p>
 </section>
 <section class="list">

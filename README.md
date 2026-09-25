@@ -76,26 +76,82 @@ data/tracks/<video-id>/
 - `speakers.<ID>.{base_color,active_color,outline_color,name}` — per-speaker
   palette (deserialized by the frontend); diarization is TBD, today every
   line is `SPEAKER_00`
-- `styling.alpha` — caption transparency, `font_scale`, `bottom_margin`, `max_rows`
+- `styling.alpha` — caption transparency, `font_scale`, `bottom_margin`
 - `styling.gap_threshold` / `resume_threshold` — countdown rule: when the gap
-  to the next line is > 5 s, a countdown replaces the lyrics; at ≤ 3 s left
-  the countdown hides and the next line pre-displays (dim) until its words
-  start. Long lines wrap — the continuation renders **under** the current row.
-- `grouping.{max_line_chars,gap,sentence_gap}` — hand-tune line breaks, then
-  `POST /api/tracks/<id>/regroup` rebuilds `lines[]` from `transcription.yaml`
+  to the next line is > 5 s a countdown appears **above the always-visible
+  next line** (next line is rendered at 0.5× size under the current line at
+  all times). Line changes roll: 0.4 s before the next line starts it grows
+  from the small slot into the current slot; the old line rises and fades out
+  between +0.1 s and +0.3 s after the switch. All animation is derived from
+  `video.currentTime`, so dropped frames never desync.
+- long lines never drop words: the current line first shrinks down to 70% of
+  the common font size, then wraps into balanced rows (split near the middle)
+  at 70% while the next-line preview stays at 50% of the common size
+- `grouping.{max_line_chars,min_words,break_gap,wide_space}` — punctuation-
+  driven line breaks: dots preferred, every capitalized (Title Case) word
+  starts a new line (ASR marks phrase starts even without punctuation),
+  silences > `break_gap` (2 s) break lines, and fragments merge up to
+  `min_words` (3) words per line; silences > `wide_space` (1 s) inside a line
+  become visible big gaps (`wide_space: true` word flag). `max_line_chars`
+  (default 0 = unlimited) is an alignment-time cap only — it also feeds the
+  LLM prompt and the per-track "max line chars" field on the index page and in
+  the editor; overflows at render time are handled by shrink/wrap. `POST
+  /api/tracks/<id>/regroup` rebuilds lines from `transcription.yaml`.
+
+## Lyric editor (`/track/<id>/edit`)
+
+Edit lyrics next to the video (with pseudo full-screen, word "play from
+here", and live draft captions):
+
+- **Lines tab**: click a word → edit text/timestamps (±50 ms steppers), play,
+  remove, or split the line; drag words between lines. Every change is saved
+  to `karaoke.edit.yaml` immediately.
+- **Raw tab**: edit the draft as raw YAML (validated server-side).
+- **Re-align**: the split button offers *with LLM* (LAN Qwen regroups the
+  *draft* lines from your current words, manual fixes preserved) and *without
+  LLM* (built-in punctuation/silence splitter); the chosen mode runs
+  immediately and becomes the default (persisted in localStorage). The small
+  digits field left of the button sets `max line chars` (0 = unlimited) used
+  by both modes and is stored on the track. On failure the draft is left
+  untouched.
+- **Submit** swaps the draft into `karaoke.yaml` and backs up the previous
+  version to `karaoke.{date}.bak.yaml` (submitting an unchanged draft is a
+  no-op). **Cancel** discards the draft. **History tab** restores any backup
+  (blocked while a draft is open; the current version is backed up first).
+
+## LLM alignment
+
+The index form has an *align lines with LLM* checkbox (plus an optional
+*user lyrics* textarea and a digits-only *max line chars* field, 0 =
+unlimited, under the spoiler). When enabled, after WhisperX the
+pipeline asks the LAN Qwen (`llm:` in config.yaml) to partition the timed
+words into lines — user lyrics, when provided, guide the boundaries. The LLM
+must answer with strict JSON (index groups + optional ASR corrections);
+anything unparseable or invalid **falls back to the built-in heuristic
+grouping** — the pipeline never fails because of the LLM. `grouping.source`
+in `karaoke.yaml` records which path produced the lines.
 
 ## API
 
 | Method | Path | Purpose |
 |---|---|---|
-| GET | `/`, `/track/<id>` | pages |
+| GET | `/`, `/track/<id>`, `/track/<id>/edit` | pages |
 | GET | `/api/health` | liveness |
 | GET | `/api/tracks` | list tracks |
-| POST | `/api/tracks` `{"url": ...}` | add + enqueue (dedups by video id) |
+| POST | `/api/tracks` `{"url":…, "use_llm":bool, "user_lyrics":str\|null, "max_line_chars":int}` | add + enqueue (dedups by video id) |
 | GET | `/api/tracks/<id>` | meta + karaoke + media urls |
 | GET | `/api/tracks/<id>/status` | stage/overall progress while processing |
 | PUT | `/api/tracks/<id>/karaoke` | merge styling/speakers/grouping edits |
 | POST | `/api/tracks/<id>/regroup` | rebuild lines from transcription |
+| DELETE | `/api/tracks/<id>` | stop processing + delete all files |
+| POST | `/api/tracks/<id>/edit/start` | snapshot live → `karaoke.edit.yaml` |
+| GET/PUT | `/api/tracks/<id>/edit` | read/save the draft (JSON) |
+| GET/PUT | `/api/tracks/<id>/edit/raw` | read/save the draft as YAML text |
+| POST | `/api/tracks/<id>/edit/align` `{"mode":"llm"\|"heuristic", "max_line_chars":int}` | re-align the draft (limit persisted on the track) |
+| POST | `/api/tracks/<id>/edit/submit` | swap draft in (backs up old; no-op if unchanged) |
+| POST | `/api/tracks/<id>/edit/cancel` | discard the draft |
+| GET | `/api/tracks/<id>/edit/history` | list `karaoke.{date}.bak.yaml` |
+| POST | `/api/tracks/<id>/edit/history/<name>/restore` | rollback (blocked with open draft) |
 | GET | `/api/tracks/<id>/media/<original\|vocals\|instrumental>` | mp4 (Range-capable) |
 
 Progress is real: yt-dlp percent, Demucs task progress, ffmpeg time — combined

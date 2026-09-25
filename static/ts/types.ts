@@ -2,6 +2,7 @@ export interface Word {
   w: string;
   start: number;
   end: number;
+  wide_space?: boolean;
 }
 
 export interface Line {

@@ -54,9 +54,20 @@ class TranscriptionConfig:
 
 @dataclass
 class GroupingConfig:
-    max_line_chars: int = 42
-    gap: float = 0.6
-    sentence_gap: float = 0.25
+    max_line_chars: int = 0  # 0 = unlimited; char-based cuts disabled
+    min_words: int = 3
+    break_gap: float = 2.0
+    wide_space: float = 1.0
+
+
+@dataclass
+class LlmConfig:
+    enabled: bool = True
+    url: str = "http://192.168.0.126:8000"
+    model: str = "b"
+    timeout: float = 300.0
+    max_tokens: int = 16000
+    temperature: float = 0.0
 
 
 DEFAULT_STYLING: dict[str, Any] = {
@@ -95,6 +106,7 @@ class Config:
     youtube: YouTubeConfig = field(default_factory=YouTubeConfig)
     diarization: DiarizationConfig = field(default_factory=DiarizationConfig)
     transcription: TranscriptionConfig = field(default_factory=TranscriptionConfig)
+    llm: LlmConfig = field(default_factory=LlmConfig)
     defaults: DefaultsConfig = field(default_factory=DefaultsConfig)
     data_dir: str = "data"
     source: str = "defaults"

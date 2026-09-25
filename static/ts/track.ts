@@ -1,5 +1,6 @@
 import { fetchTrack, pollStatus, updateKaraoke } from "./api.js";
 import type { TrackPayload } from "./api.js";
+import { setupPseudoFullscreen } from "./fullscreen.js";
 import { KaraokeRenderer } from "./karaoke.js";
 import type { KaraokeData } from "./types.js";
 import { switchVariant } from "./variant.js";
@@ -37,6 +38,11 @@ export function initTrack(trackId: string): void {
     video.hidden = false;
     canvas.hidden = false;
     processing.hidden = true;
+    const wrap = video.closest(".video-wrap") as HTMLElement | null;
+    const fsButton = document.getElementById("fs-button");
+    if (wrap && fsButton) {
+      setupPseudoFullscreen(fsButton, wrap);
+    }
     renderer = new KaraokeRenderer(video, canvas, payload.karaoke);
     renderer.start();
     for (const name of payload.variants) {

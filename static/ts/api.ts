@@ -13,6 +13,7 @@ export interface TrackPayload {
   variants: string[];
   media_urls: Record<string, string>;
   karaoke: KaraokeData | null;
+  max_line_chars?: number;
 }
 
 async function json<T>(response: Response): Promise<T> {
@@ -33,12 +34,26 @@ export async function fetchTracks(): Promise<TrackPayload[]> {
   return data.tracks;
 }
 
-export async function createTrack(url: string): Promise<TrackPayload> {
+export interface BackupEntry {
+  name: string;
+  when: number;
+  size: number;
+}
+
+export async function createTrack(
+  url: string,
+  opts: { useLlm?: boolean; userLyrics?: string; maxLineChars?: number } = {}
+): Promise<TrackPayload> {
   const data = await json<{ track: TrackPayload }>(
     await fetch("/api/tracks", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ url }),
+      body: JSON.stringify({
+        url,
+        use_llm: opts.useLlm ?? false,
+        user_lyrics: opts.userLyrics ?? null,
+        max_line_chars: opts.maxLineChars ?? 0,
+      }),
     })
   );
   return data.track;
@@ -71,6 +86,89 @@ export async function updateKaraoke(
 
 export interface Poller {
   stop(): void;
+}
+
+async function emptyOk(response: Response): Promise<void> {
+  if (!response.ok && response.status !== 404) {
+    throw new Error(`${response.status}: ${(await response.text()).slice(0, 300)}`);
+  }
+}
+
+export async function startEdit(id: string): Promise<void> {
+  await emptyOk(await fetch(`/api/tracks/${id}/edit/start`, { method: "POST" }));
+}
+
+export async function fetchDraft(id: string): Promise<KaraokeData> {
+  const data = await json<{ karaoke: KaraokeData }>(await fetch(`/api/tracks/${id}/edit`));
+  return data.karaoke;
+}
+
+export async function saveDraft(id: string, karaoke: KaraokeData): Promise<void> {
+  const response = await fetch(`/api/tracks/${id}/edit`, {
+    method: "PUT",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ karaoke }),
+  });
+  if (!response.ok) {
+    throw new Error((await response.text()).slice(0, 300));
+  }
+}
+
+export async function fetchDraftRaw(id: string): Promise<string> {
+  const response = await fetch(`/api/tracks/${id}/edit/raw`);
+  if (!response.ok) {
+    throw new Error(`${response.status}`);
+  }
+  return response.text();
+}
+
+export async function saveDraftRaw(id: string, text: string): Promise<void> {
+  const response = await fetch(`/api/tracks/${id}/edit/raw`, { method: "PUT", body: text });
+  if (!response.ok) {
+    throw new Error((await response.text()).slice(0, 300));
+  }
+}
+
+export async function submitDraft(id: string): Promise<string> {
+  const data = await json<{ result: string }>(
+    await fetch(`/api/tracks/${id}/edit/submit`, { method: "POST" })
+  );
+  return data.result;
+}
+
+export async function cancelDraft(id: string): Promise<boolean> {
+  const data = await json<{ discarded: boolean }>(
+    await fetch(`/api/tracks/${id}/edit/cancel`, { method: "POST" })
+  );
+  return data.discarded;
+}
+
+export async function fetchHistory(id: string): Promise<BackupEntry[]> {
+  const data = await json<{ backups: BackupEntry[] }>(await fetch(`/api/tracks/${id}/edit/history`));
+  return data.backups;
+}
+
+export async function restoreBackup(id: string, name: string): Promise<string> {
+  const data = await json<{ result: string }>(
+    await fetch(`/api/tracks/${id}/edit/history/${encodeURIComponent(name)}/restore`, { method: "POST" })
+  );
+  return data.result;
+}
+
+export type RealignMode = "llm" | "heuristic";
+
+export async function realignDraft(
+  id: string,
+  opts: { mode: RealignMode; maxLineChars: number }
+): Promise<KaraokeData> {
+  const data = await json<{ karaoke: KaraokeData }>(
+    await fetch(`/api/tracks/${id}/edit/align`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ mode: opts.mode, max_line_chars: opts.maxLineChars }),
+    })
+  );
+  return data.karaoke;
 }
 
 export function pollStatus(

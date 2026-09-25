@@ -4,13 +4,39 @@ from __future__ import annotations
 
 from dataclasses import asdict
 from pathlib import Path
+from typing import Any
 
-from flask import Flask, abort, jsonify, render_template, request, send_file
+import yaml
+from flask import Flask, Response, abort, jsonify, render_template, request, send_file
 
 from .config import Config, load_config
 from .pipeline import Pipeline
 from .tracks import VARIANTS, Track, TrackStore
 from .ytdlp import extract_video_id
+
+
+def _validate_karaoke(doc: Any) -> str | None:
+    if not isinstance(doc, dict):
+        return "karaoke document must be a mapping"
+    lines = doc.get("lines")
+    if not isinstance(lines, list):
+        return "lines must be a list"
+    for i, line in enumerate(lines):
+        if not isinstance(line, dict) or not isinstance(line.get("words"), list):
+            return f"line {i} must be an object with a words list"
+        for j, word in enumerate(line["words"]):
+            if not isinstance(word, dict) or not isinstance(word.get("w"), str):
+                return f"line {i} word {j} needs a string 'w'"
+            start, end = word.get("start"), word.get("end")
+            if not isinstance(start, (int, float)) or not isinstance(end, (int, float)):
+                return f"line {i} word {j} needs numeric start/end"
+            if float(end) < float(start):
+                return f"line {i} word {j}: end before start"
+    if not isinstance(doc.get("styling", {}), dict):
+        return "styling must be a mapping"
+    if not isinstance(doc.get("speakers", {}), dict):
+        return "speakers must be a mapping"
+    return None
 
 
 def create_app(
@@ -50,6 +76,11 @@ def create_app(
         get_track_or_404(track_id)
         return render_template("track.html", track_id=track_id)
 
+    @app.get("/track/<track_id>/edit")
+    def edit_page(track_id: str):
+        get_track_or_404(track_id)
+        return render_template("edit.html", track_id=track_id)
+
     @app.get("/api/health")
     def health():
         return jsonify({"status": "ok"})
@@ -67,7 +98,15 @@ def create_app(
         video_id = extract_video_id(url)
         if video_id is None and "youtube.com" not in url and "youtu.be" not in url:
             return jsonify({"error": "not a youtube link"}), 400
-        track = store.create(url, video_id or "")
+        use_llm = bool(data.get("use_llm")) and app.config["karavoka_config"].llm.enabled
+        user_lyrics = (str(data["user_lyrics"]).strip() or None) if data.get("user_lyrics") else None
+        try:
+            max_line_chars = max(0, int(str(data.get("max_line_chars", 0)).strip() or 0))
+        except (TypeError, ValueError):
+            max_line_chars = 0
+        track = store.create(
+            url, video_id or "", llm_align=use_llm, user_lyrics=user_lyrics, max_line_chars=max_line_chars
+        )
         pipeline.enqueue(track.id)
         return jsonify({"track": track_payload(store.get(track.id))}), 201
 
@@ -132,6 +171,112 @@ def create_app(
         get_track_or_404(track_id)
         pipeline.remove(track_id)
         return "", 204
+
+    @app.post("/api/tracks/<track_id>/edit/start")
+    def edit_start(track_id: str):
+        get_track_or_404(track_id)
+        try:
+            store.start_draft(track_id)
+        except FileNotFoundError as exc:
+            return jsonify({"error": str(exc)}), 409
+        return jsonify({"started": True})
+
+    @app.get("/api/tracks/<track_id>/edit")
+    def edit_get(track_id: str):
+        get_track_or_404(track_id)
+        draft = store.load_yaml(track_id, "karaoke.edit.yaml")
+        if draft is None:
+            return jsonify({"error": "no draft; call edit/start first"}), 404
+        return jsonify({"karaoke": draft})
+
+    @app.put("/api/tracks/<track_id>/edit")
+    def edit_put(track_id: str):
+        get_track_or_404(track_id)
+        if not store.draft_path(track_id).is_file():
+            return jsonify({"error": "no draft; call edit/start first"}), 404
+        doc = request.get_json(silent=True) or {}
+        karaoke = doc.get("karaoke", doc)
+        error = _validate_karaoke(karaoke)
+        if error:
+            return jsonify({"error": error}), 400
+        store.save_yaml(track_id, "karaoke.edit.yaml", karaoke)
+        return jsonify({"ok": True})
+
+    @app.get("/api/tracks/<track_id>/edit/raw")
+    def edit_raw_get(track_id: str):
+        get_track_or_404(track_id)
+        path = store.draft_path(track_id)
+        if not path.is_file():
+            return jsonify({"error": "no draft; call edit/start first"}), 404
+        return Response(path.read_text(encoding="utf-8"), mimetype="text/yaml")
+
+    @app.put("/api/tracks/<track_id>/edit/raw")
+    def edit_raw_put(track_id: str):
+        get_track_or_404(track_id)
+        if not store.draft_path(track_id).is_file():
+            return jsonify({"error": "no draft; call edit/start first"}), 404
+        text = request.get_data(as_text=True)
+        try:
+            doc = yaml.safe_load(text)
+        except yaml.YAMLError as exc:
+            return jsonify({"error": f"invalid YAML: {exc}"}), 400
+        error = _validate_karaoke(doc)
+        if error:
+            return jsonify({"error": error}), 400
+        store.save_yaml(track_id, "karaoke.edit.yaml", doc)
+        return jsonify({"ok": True})
+
+    @app.post("/api/tracks/<track_id>/edit/align")
+    def edit_align(track_id):
+        get_track_or_404(track_id)
+        data = request.get_json(silent=True) or {}
+        mode = str(data.get("mode") or "llm")
+        if mode not in ("llm", "heuristic"):
+            return jsonify({"error": "mode must be 'llm' or 'heuristic'"}), 400
+        raw_limit = data.get("max_line_chars")
+        max_line_chars = None
+        if raw_limit is not None:
+            try:
+                max_line_chars = max(0, int(raw_limit))
+            except (TypeError, ValueError):
+                return jsonify({"error": "max_line_chars must be a non-negative integer"}), 400
+        try:
+            karaoke = pipeline.align_draft(track_id, mode=mode, max_line_chars=max_line_chars)
+        except FileNotFoundError as exc:
+            return jsonify({"error": str(exc)}), 409
+        except (RuntimeError, ValueError) as exc:
+            return jsonify({"error": f"llm alignment failed: {exc}"}), 502
+        return jsonify({"karaoke": karaoke})
+
+    @app.post("/api/tracks/<track_id>/edit/submit")
+    def edit_submit(track_id: str):
+        get_track_or_404(track_id)
+        try:
+            result = store.submit_draft(track_id)
+        except FileNotFoundError as exc:
+            return jsonify({"error": str(exc)}), 409
+        return jsonify({"result": result})
+
+    @app.post("/api/tracks/<track_id>/edit/cancel")
+    def edit_cancel(track_id: str):
+        get_track_or_404(track_id)
+        return jsonify({"discarded": store.discard_draft(track_id)})
+
+    @app.get("/api/tracks/<track_id>/edit/history")
+    def edit_history(track_id: str):
+        get_track_or_404(track_id)
+        return jsonify({"backups": store.list_backups(track_id)})
+
+    @app.post("/api/tracks/<track_id>/edit/history/<name>/restore")
+    def edit_restore(track_id: str, name: str):
+        get_track_or_404(track_id)
+        try:
+            result = store.restore_backup(track_id, name)
+        except FileNotFoundError as exc:
+            return jsonify({"error": str(exc)}), 404
+        except (ValueError, RuntimeError) as exc:
+            return jsonify({"error": str(exc)}), 409
+        return jsonify({"result": result})
 
     @app.get("/api/tracks/<track_id>/media/<variant>")
     def track_media(track_id: str, variant: str):

@@ -1,5 +1,6 @@
 import { createTrack, deleteTrack, fetchTracks, pollStatus } from "./api.js";
 import type { Poller, TrackPayload } from "./api.js";
+import { digitsOnlyField, parseLineLimit } from "./limit.js";
 
 const pollers = new Map<string, Poller>();
 
@@ -89,6 +90,7 @@ export function initIndex(): void {
   const errorBox = document.getElementById("add-error") as HTMLElement;
   const tbody = document.getElementById("tracks-body") as HTMLElement;
   const elements: Elements = { form, input, error: errorBox, tbody };
+  digitsOnlyField(document.getElementById("add-line-limit") as HTMLInputElement);
 
   tbody.addEventListener("click", (event) => {
     const target = event.target as HTMLElement;
@@ -122,8 +124,11 @@ export function initIndex(): void {
     if (!url) {
       return;
     }
+    const useLlm = (document.getElementById("add-llm") as HTMLInputElement).checked;
+    const userLyrics = (document.getElementById("add-lyrics") as HTMLTextAreaElement).value.trim();
+    const maxLineChars = parseLineLimit((document.getElementById("add-line-limit") as HTMLInputElement).value);
     try {
-      const track = await createTrack(url);
+      const track = await createTrack(url, { useLlm, userLyrics, maxLineChars });
       elements.input.value = "";
       trackRow(track, elements.tbody);
       watch(track.id);

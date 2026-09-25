@@ -45,6 +45,15 @@ transcription:
   language: auto                # ISO code or "auto"
   beam_size: 5
 
+llm:
+  # Qwen (OpenAI-compatible) used for the optional lyric-alignment stage
+  enabled: true
+  url: http://192.168.0.126:8000
+  model: b
+  timeout: 300
+  max_tokens: 16000
+  temperature: 0.0
+
 defaults:
   # karaoke.yaml values seeded for each new track (editable per track later)
   styling:
@@ -53,7 +62,7 @@ defaults:
     alpha: 0.9                  # caption transparency (1.0 = opaque)
     position: bottom
     bottom_margin: 0.07         # gap from bottom as a fraction of video height
-    max_rows: 2                 # long lines wrap; continuation goes UNDER
+    max_rows: 2                 # legacy, ignored by the renderer (long lines auto-fit)
     gap_threshold: 5.0          # gap > this -> show countdown instead of text
     resume_threshold: 3.0       # countdown hides when <= this much is left
     countdown_template: "Next lyrics in {seconds}s"
@@ -63,3 +72,10 @@ defaults:
       base_color: "#f2f2f2"     # unsung words
       active_color: "#ffd54f"   # sung words (animated sweep within a word)
       outline_color: "#000000"
+  grouping:
+    max_line_chars: 0           # alignment-time char cap; 0 = unlimited. Heuristic always
+                                # also splits at punctuation, silences, and Title Case word
+                                # starts; min 3 words per line (renderer wraps overflows)
+    min_words: 3                # lines keep at least this many words
+    break_gap: 2.0              # silence > this forces a new line
+    wide_space: 1.0             # silence > this inside a line -> big gap
