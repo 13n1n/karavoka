@@ -1,5 +1,14 @@
 import type { KaraokeData, TrackStatus } from "./types.js";
 
+// Reverse-proxy path mount (e.g. karavoka.vesnin.site/60ce/): the page head
+// publishes the mount prefix; root-absolute navigations must include it.
+export const BASE_PATH: string =
+  document.querySelector('meta[name="karavoka-base"]')?.getAttribute("content") ?? "";
+
+export function appUrl(path: string): string {
+  return `${BASE_PATH}${path}`;
+}
+
 export interface TrackPayload {
   id: string;
   url: string;

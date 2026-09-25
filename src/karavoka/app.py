@@ -7,12 +7,21 @@ from pathlib import Path
 from typing import Any
 
 import yaml
-from flask import Flask, Response, abort, jsonify, render_template, request, send_file
+from flask import Flask, Response, abort, jsonify, has_request_context, render_template, request, send_file
+from werkzeug.middleware.proxy_fix import ProxyFix
 
 from .config import Config, load_config
 from .pipeline import Pipeline
 from .tracks import VARIANTS, Track, TrackStore
 from .ytdlp import extract_video_id
+
+
+def _base_path() -> str:
+    """Root-absolute URL prefix when mounted under a reverse-proxy path
+    (X-Forwarded-Prefix -> SCRIPT_NAME via ProxyFix), e.g. /60ce."""
+    if has_request_context():
+        return request.environ.get("SCRIPT_NAME", "").rstrip("/")
+    return ""
 
 
 def _validate_karaoke(doc: Any) -> str | None:
@@ -46,6 +55,7 @@ def create_app(
     recover: bool = True,
 ) -> Flask:
     app = Flask(__name__, template_folder="templates", static_folder="static")
+    app.wsgi_app = ProxyFix(app.wsgi_app, x_prefix=1)  # type: ignore[method-assign]
     app.config["karavoka_config"] = config = config or load_config()
     app.config["karavoka_store"] = store = store or TrackStore(config.data_dir)
     app.config["karavoka_pipeline"] = pipeline = pipeline or Pipeline(store, config)
@@ -62,7 +72,7 @@ def create_app(
         payload = asdict(track)
         payload["overall_progress"] = track.overall_progress()
         payload["variants"] = store.ready_variants(track.id)
-        payload["media_urls"] = {variant: f"/api/tracks/{track.id}/media/{variant}" for variant in payload["variants"]}
+        payload["media_urls"] = {variant: f"{_base_path()}/api/tracks/{track.id}/media/{variant}" for variant in payload["variants"]}
         if include_karaoke:
             payload["karaoke"] = store.load_yaml(track.id, "karaoke.yaml")
         return payload

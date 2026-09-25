@@ -98,6 +98,21 @@ def test_get_track_includes_karaoke_and_media(client, store):
     assert body["media_urls"] == {}
 
 
+def test_media_urls_honor_forwarded_prefix(app, client, store):
+    track = store.create(RICKROLL_URL, RICKROLL_ID)
+    media = store.media_dir(track.id)
+    media.mkdir(parents=True, exist_ok=True)
+    (media / "vocals.mp4").write_bytes(b"")
+
+    plain = client.get(f"/api/tracks/{track.id}").get_json()["track"]
+    assert plain["media_urls"]["vocals"] == f"/api/tracks/{track.id}/media/vocals"
+
+    mounted = client.get(
+        f"/api/tracks/{track.id}", headers={"X-Forwarded-Prefix": "/60ce"}
+    ).get_json()["track"]
+    assert mounted["media_urls"]["vocals"] == f"/60ce/api/tracks/{track.id}/media/vocals"
+
+
 def test_put_karaoke_merges_styling(client, store):
     track = store.create(RICKROLL_URL, RICKROLL_ID)
     store.save_yaml(

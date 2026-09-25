@@ -3,13 +3,27 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="karavoka-base" content="{{ request.script_name or '' }}">
   <title>{% block title %}karavoka{% endblock %}</title>
   <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='0.9em' font-size='90'>🎤</text></svg>">
   <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+  <script>
+    // Root-absolute fetch prefixing for reverse-proxy path mounts (e.g. /60ce).
+    // Runs before the deferred module scripts; api.js relies on it too.
+    (() => {
+      const base = document.querySelector('meta[name="karavoka-base"]')?.content ?? "";
+      if (!base) return;
+      const raw = window.fetch.bind(window);
+      window.fetch = (input, init) => {
+        if (typeof input === "string" && input.startsWith("/")) input = base + input;
+        return raw(input, init);
+      };
+    })();
+  </script>
 </head>
 <body>
   <header>
-    <a class="brand" href="/">karavoka</a>
+    <a class="brand" href="{{ url_for('index') }}">karavoka</a>
     <span class="tagline">youtube karaoke — demucs + whisperx</span>
   </header>
   <main>

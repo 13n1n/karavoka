@@ -1,4 +1,5 @@
 import {
+  appUrl,
   cancelDraft,
   fetchDraft,
   fetchDraftRaw,
@@ -536,7 +537,7 @@ export async function initEdit(trackId: string): Promise<void> {
       try {
         await edit.flush();
         await submitDraft(trackId);
-        window.location.href = `/track/${trackId}`;
+        window.location.href = appUrl(`/track/${trackId}`);
       } catch (err) {
         edit.setError(String(err));
       }
@@ -547,7 +548,7 @@ export async function initEdit(trackId: string): Promise<void> {
       }
       try {
         await cancelDraft(trackId);
-        window.location.href = `/track/${trackId}`;
+        window.location.href = appUrl(`/track/${trackId}`);
       } catch (err) {
         edit.setError(String(err));
       }
