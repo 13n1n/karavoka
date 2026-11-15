@@ -26,8 +26,8 @@ class PipelineConfig:
 
 @dataclass
 class ServicesConfig:
-    whisperx_url: str = "http://192.168.0.126:8001"
-    demucs_url: str = "http://192.168.0.126:8002"
+    whisperx_url: str = "http://192.168.0.127:8001"
+    demucs_url: str = "http://192.168.0.127:8002"
 
 
 @dataclass
