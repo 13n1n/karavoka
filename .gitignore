@@ -5,6 +5,9 @@ __pycache__/
 .pytest_cache/
 .ruff_cache/
 
+# Local agent sessions
+.opencode/
+
 # Node
 node_modules/
 src/karavoka/static/js/
