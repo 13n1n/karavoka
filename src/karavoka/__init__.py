@@ -27,7 +27,10 @@ def _version() -> str:
 def _probe_services(config: Config) -> None:
     import requests
 
-    for name, url in (("whisperx", config.services.whisperx_url), ("demucs", config.services.demucs_url)):
+    probes = [("whisperx", config.services.whisperx_url)]
+    if config.demucs.backend != "openvino":
+        probes.append(("demucs", config.services.demucs_url))
+    for name, url in probes:
         try:
             response = requests.get(f"{url}/health", timeout=2)
             if response.ok:

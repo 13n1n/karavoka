@@ -20,7 +20,13 @@ pipeline:
 
 services:
   whisperx_url: http://192.168.0.126:8001
-  demucs_url: http://192.168.0.126:8002
+  demucs_url: http://192.168.0.126:8002   # only used when demucs.backend=http
+
+demucs:
+  backend: http                # http | openvino (in-process)
+  model_dir: /app/data/models/htdemucs-ov
+  device: GPU                  # OpenVINO device: GPU | CPU
+  cache_dir: null              # default: <model_dir>/cache
 
 youtube:
   format: "bv*[ext=mp4][height<=720]+ba[ext=m4a]/b[ext=mp4]/b"

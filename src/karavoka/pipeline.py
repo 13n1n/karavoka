@@ -63,7 +63,16 @@ class Pipeline:
         self.store = store
         self.config = config
         self.ytdlp = YtDlp(config, Path(config.data_dir))
-        self.demucs = DemucsClient(config.services.demucs_url)
+        if config.demucs.backend == "openvino":
+            from .services.demucs_openvino import OpenVINODemucsClient
+
+            self.demucs = OpenVINODemucsClient(
+                config.demucs.model_dir,
+                device=config.demucs.device,
+                cache_dir=config.demucs.cache_dir,
+            )
+        else:
+            self.demucs = DemucsClient(config.services.demucs_url)
         self.whisperx = WhisperXClient(config.services.whisperx_url)
         self.llm = LLMClient(
             config.llm.url,

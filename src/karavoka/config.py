@@ -31,6 +31,14 @@ class ServicesConfig:
 
 
 @dataclass
+class DemucsConfig:
+    backend: str = "http"  # http | openvino (in-process)
+    model_dir: str = "/app/data/models/htdemucs-ov"
+    device: str = "GPU"    # GPU | CPU (OpenVINO device)
+    cache_dir: str | None = None
+
+
+@dataclass
 class BrowserFallbackConfig:
     enabled: bool = True
     harvest_cooldown_seconds: int = 300
@@ -109,6 +117,7 @@ class Config:
     server: ServerConfig = field(default_factory=ServerConfig)
     pipeline: PipelineConfig = field(default_factory=PipelineConfig)
     services: ServicesConfig = field(default_factory=ServicesConfig)
+    demucs: DemucsConfig = field(default_factory=DemucsConfig)
     youtube: YouTubeConfig = field(default_factory=YouTubeConfig)
     diarization: DiarizationConfig = field(default_factory=DiarizationConfig)
     transcription: TranscriptionConfig = field(default_factory=TranscriptionConfig)
